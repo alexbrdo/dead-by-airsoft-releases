@@ -1,0 +1,145 @@
+# Compile Dead by Airsoft et publie les fichiers ici (dépôt PUBLIC = minutes et stockage
+# gratuits et illimités). Le code reste dans le dépôt PRIVÉ alexbrdo/dead-by-airsoft :
+# il est récupéré le temps de la compilation avec le jeton RELEASES_TOKEN (lecture seule)
+# et n'est jamais copié dans ce dépôt.
+#
+# Lancement : automatiquement par nouvelle-version.yml (toutes les 30 min, dès qu'une
+# nouvelle étiquette v* apparaît dans le dépôt privé), ou à la main :
+# Actions > Build > Run workflow (ref = l'étiquette, ex. v1.0.0).
+#
+# Secrets de CE dépôt : RELEASES_TOKEN (lecture du dépôt privé), SUPABASE_URL,
+# SUPABASE_PUBLISHABLE_KEY, ANDROID_KEYSTORE_B64, ANDROID_KEY_PASSWORD.
+name: Build
+run-name: Build ${{ inputs.ref }}
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Étiquette ou branche du dépôt privé (ex. v1.0.0, ou main)"
+        required: true
+        default: main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ inputs.ref }}
+  cancel-in-progress: true
+
+env:
+  SRC_REPO: alexbrdo/dead-by-airsoft
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      name: ${{ steps.v.outputs.name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ env.SRC_REPO }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.RELEASES_TOKEN }}
+          path: src
+      - name: Version et brouillon de la version
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          full=$(grep -m1 '^version' src/pubspec.yaml | cut -d' ' -f2)
+          name=${full%%+*}; build=${full##*+}; tag="v$name-$build"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          git -C src log -1 --format=%B | grep -v -e '^Co-Authored-By' -e '^Claude-Session' > notes.txt
+          gh release delete "$tag" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" -R "$GITHUB_REPOSITORY" --draft \
+            --title "Dead by Airsoft $name" --notes-file notes.txt
+
+  android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ env.SRC_REPO }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.RELEASES_TOKEN }}
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '21' }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - name: Fichier .env (depuis les secrets)
+        run: printf 'SUPABASE_URL=%s\nSUPABASE_PUBLISHABLE_KEY=%s\n' "${{ secrets.SUPABASE_URL }}" "${{ secrets.SUPABASE_PUBLISHABLE_KEY }}" > .env
+      - name: Clé de signature Android (même clé à chaque version)
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          PW: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > android/app/release.jks
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=deadbyairsoft\nstoreFile=release.jks\n' "$PW" "$PW" > android/key.properties
+          else
+            echo "::warning::Pas de clé : APK signé avec une clé de debug (mises à jour = désinstaller d'abord)"
+          fi
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Compilation Android
+        run: |
+          flutter build apk --release --split-per-abi --dart-define-from-file=.env \
+            --dart-define=APP_VERSION=$(grep -m1 '^version' pubspec.yaml | cut -d' ' -f2)
+      - name: Envoi dans la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd build/app/outputs/flutter-apk
+          for f in app-*-release.apk; do cp "$f" "Dead-by-Airsoft-${f#app-}"; done
+          gh release upload "${{ needs.prepare.outputs.tag }}" Dead-by-Airsoft-*-release.apk \
+            -R "$GITHUB_REPOSITORY" --clobber
+
+  ios:
+    needs: prepare
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ env.SRC_REPO }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.RELEASES_TOKEN }}
+      - name: Xcode le plus récent
+        run: |
+          x=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | grep -v -i beta | tail -n 1)
+          if [ -n "$x" ]; then sudo xcode-select -s "$x"; fi
+          xcodebuild -version
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - name: Fichier .env (depuis les secrets)
+        run: printf 'SUPABASE_URL=%s\nSUPABASE_PUBLISHABLE_KEY=%s\n' "${{ secrets.SUPABASE_URL }}" "${{ secrets.SUPABASE_PUBLISHABLE_KEY }}" > .env
+      - name: Compilation iPhone (non signée, à signer avec Sideloadly)
+        run: |
+          flutter build ios --release --no-codesign --dart-define-from-file=.env \
+            --dart-define=APP_VERSION=$(grep -m1 '^version' pubspec.yaml | cut -d' ' -f2)
+      - name: .ipa et envoi dans la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p Payload && cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry Dead-by-Airsoft.ipa Payload
+          gh release upload "${{ needs.prepare.outputs.tag }}" Dead-by-Airsoft.ipa -R "$GITHUB_REPOSITORY" --clobber
+
+  # Publie dès qu'Android OU iPhone est prêt
+  publish:
+    needs: [prepare, android, ios]
+    if: ${{ always() && needs.prepare.result == 'success' && (needs.android.result == 'success' || needs.ios.result == 'success') }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - name: Publication
+        run: |
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          # On garde les 5 dernières versions
+          gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,publishedAt,isDraft \
+            -q 'map(select(.isDraft | not)) | sort_by(.publishedAt) | reverse | .[5:] | .[].tagName' |
+            xargs -r -n1 gh release delete -R "$GITHUB_REPOSITORY" --yes --cleanup-tag

@@ -1,0 +1,16 @@
+# Évite la mise en pause du projet Supabase gratuit (7 jours sans activité).
+# Secrets : SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY
+name: Supabase keep-alive
+on:
+  schedule:
+    - cron: "23 7 */3 * *"   # tous les 3 jours, 07:23 UTC
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Appel léger (fonction ping)
+        run: |
+          curl -fsS -X POST "${{ secrets.SUPABASE_URL }}/rest/v1/rpc/ping" \
+            -H "apikey: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}" \
+            -H "Content-Type: application/json" -d '{}'

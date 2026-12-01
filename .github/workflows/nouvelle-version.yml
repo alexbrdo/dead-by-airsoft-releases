@@ -1,0 +1,37 @@
+# Toutes les 30 minutes : regarde la dernière étiquette v* du dépôt privé. Si sa version
+# n'est pas encore publiée ici et n'a pas déjà été compilée, lance « Build » dessus.
+name: Nouvelle version ?
+on:
+  schedule:
+    - cron: "12,42 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dernière étiquette du dépôt privé
+        env:
+          SRC_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(GH_TOKEN="$SRC_TOKEN" gh api --paginate repos/alexbrdo/dead-by-airsoft/tags --jq '.[].name' \
+                | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          [ -n "$tag" ] || { echo "Aucune étiquette."; exit 0; }
+          full=$(GH_TOKEN="$SRC_TOKEN" gh api "repos/alexbrdo/dead-by-airsoft/contents/pubspec.yaml?ref=$tag" --jq .content \
+                 | base64 -d | grep -m1 '^version' | cut -d' ' -f2)
+          rel="v${full%%+*}-${full##*+}"
+          echo "Dernière étiquette : $tag (version $full -> $rel)"
+          if gh release view "$rel" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Déjà publiée."; exit 0
+          fi
+          if gh run list -R "$GITHUB_REPOSITORY" -w build.yml --limit 50 --json displayTitle \
+               -q '.[].displayTitle' | grep -qx "Build $tag"; then
+            echo "Déjà compilée (ou en cours) : rien à faire."; exit 0
+          fi
+          gh workflow run build.yml -R "$GITHUB_REPOSITORY" -f ref="$tag"
+          echo "Compilation lancée pour $tag."
