@@ -1,1 +1,1 @@
-Build demandé le 2026-12-08T08:28Z : 1.0.1, diagnostic Android
+Build demandé le 2026-12-08T08:34Z : 1.0.1 (desugaring Android)
