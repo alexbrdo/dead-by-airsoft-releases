@@ -5,13 +5,18 @@
 #
 # Lancement : automatiquement par nouvelle-version.yml (toutes les 30 min, dès qu'une
 # nouvelle étiquette v* apparaît dans le dépôt privé), ou à la main :
-# Actions > Build > Run workflow (ref = l'étiquette, ex. v1.0.0).
+# Actions > Build > Run workflow (ref = l'étiquette, ex. v1.0.0),
+# ou en modifiant demande-build.txt (compile la branche main du dépôt privé).
 #
 # Secrets de CE dépôt : RELEASES_TOKEN (lecture du dépôt privé), SUPABASE_URL,
 # SUPABASE_PUBLISHABLE_KEY, ANDROID_KEYSTORE_B64, ANDROID_KEY_PASSWORD.
 name: Build
-run-name: Build ${{ inputs.ref }}
+run-name: Build ${{ inputs.ref || 'main' }}
 on:
+  # Demande de build par simple modification de demande-build.txt (compile main)
+  push:
+    branches: [main]
+    paths: [demande-build.txt]
   workflow_dispatch:
     inputs:
       ref:
@@ -23,7 +28,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-${{ inputs.ref }}
+  group: build-${{ inputs.ref || 'main' }}
   cancel-in-progress: true
 
 env:
@@ -39,7 +44,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: ${{ env.SRC_REPO }}
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || 'main' }}
           token: ${{ secrets.RELEASES_TOKEN }}
           path: src
       - name: Version et brouillon de la version
@@ -63,7 +68,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: ${{ env.SRC_REPO }}
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || 'main' }}
           token: ${{ secrets.RELEASES_TOKEN }}
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
@@ -104,7 +109,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: ${{ env.SRC_REPO }}
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || 'main' }}
           token: ${{ secrets.RELEASES_TOKEN }}
       - name: Xcode le plus récent
         run: |
