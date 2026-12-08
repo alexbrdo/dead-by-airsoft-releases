@@ -1,1 +1,1 @@
-Build demandé le 2026-12-08T09:07Z : 1.0.2 (bouton mise à jour)
+Build demandé le 2026-12-08T09:55Z : 1.0.3 (icône + source SideStore)

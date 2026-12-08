@@ -40,6 +40,7 @@ jobs:
     outputs:
       tag: ${{ steps.v.outputs.tag }}
       name: ${{ steps.v.outputs.name }}
+      build: ${{ steps.v.outputs.build }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -56,6 +57,7 @@ jobs:
           name=${full%%+*}; build=${full##*+}; tag="v$name-$build"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
           git -C src log -1 --format=%B | grep -v -e '^Co-Authored-By' -e '^Claude-Session' > notes.txt
           gh release delete "$tag" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$tag" -R "$GITHUB_REPOSITORY" --draft \
@@ -149,7 +151,42 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.prepare.outputs.tag }}
+      NAME: ${{ needs.prepare.outputs.name }}
+      BUILD: ${{ needs.prepare.outputs.build }}
     steps:
+      - name: source.json (SideStore)
+        run: |
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          ipa_size=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets \
+            -q '.assets[] | select(.name=="Dead-by-Airsoft.ipa") | .size')
+          if [ -z "$ipa_size" ]; then echo "Pas de .ipa : pas de source.json"; exit 0; fi
+          notes=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body -q .body | head -c 1500)
+          BASE="$base" SIZE="$ipa_size" REPO="$GITHUB_REPOSITORY" NOTES="$notes" python3 - <<'PY'
+          import json, os, datetime
+          icon = "https://raw.githubusercontent.com/" + os.environ["REPO"] + "/main/icon.png"
+          json.dump({
+            "name": "Dead by Airsoft", "identifier": "com.alex.deadByAirsoft.source", "iconURL": icon,
+            "apps": [{
+              "name": "Dead by Airsoft", "bundleIdentifier": "com.alex.deadByAirsoft", "developerName": "Alex",
+              "subtitle": "Dead by Daylight en vrai, version airsoft",
+              "localizedDescription": "Jeu de chasse en terrain privé : GPS, générateurs, prison, skill checks.",
+              "iconURL": icon, "tintColor": "#E2622C",
+              "versions": [{
+                "version": os.environ["NAME"], "buildVersion": os.environ["BUILD"],
+                "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "localizedDescription": os.environ.get("NOTES") or ("Version " + os.environ["NAME"]),
+                "downloadURL": os.environ["BASE"] + "/Dead-by-Airsoft.ipa",
+                "size": int(os.environ["SIZE"]), "minOSVersion": "15.5"}],
+              "appPermissions": {
+                "entitlements": [],
+                "privacy": {
+                  "NSLocationWhenInUseUsageDescription": "Ta position sert à jouer : générateurs, prison, sorties et alertes de proximité.",
+                  "NSLocationAlwaysAndWhenInUseUsageDescription": "Le GPS doit continuer téléphone en poche pendant la partie.",
+                  "NSCameraUsageDescription": "La caméra sert à scanner le QR code du joueur touché.",
+                  "NSMicrophoneUsageDescription": "Le micro sert au mini-jeu Silence (rien n'est enregistré)."}}}],
+            "news": []}, open("source.json", "w"), ensure_ascii=False, indent=1)
+          PY
+          gh release upload "$TAG" source.json -R "$GITHUB_REPOSITORY" --clobber
       - name: Publication
         run: |
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
