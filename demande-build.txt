@@ -1,1 +1,1 @@
-Build demandé le 2026-12-08T09:55Z : 1.0.3 (icône + source SideStore)
+Build demandé le 2026-12-08T10:07Z : 1.0.3 (iOS sur Mac Intel, file d'attente arm64 saturée)

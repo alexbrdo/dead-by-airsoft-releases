@@ -115,7 +115,7 @@ jobs:
 
   ios:
     needs: prepare
-    runs-on: macos-15
+    runs-on: macos-15-intel  # les Mac arm64 sont souvent saturés
     steps:
       - uses: actions/checkout@v5
         with:
